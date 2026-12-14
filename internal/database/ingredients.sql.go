@@ -7,9 +7,35 @@ package database
 
 import (
 	"context"
+	"database/sql"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const approveIngredient = `-- name: ApproveIngredient :one
+UPDATE ingredients
+SET approved = true, updated_at = NOW()
+WHERE id = $1 AND approved = false
+RETURNING id, name, protein, fat, carbohydrates, created_at, updated_at, approved, suggested_by
+`
+
+func (q *Queries) ApproveIngredient(ctx context.Context, id uuid.UUID) (Ingredient, error) {
+	row := q.db.QueryRowContext(ctx, approveIngredient, id)
+	var i Ingredient
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Protein,
+		&i.Fat,
+		&i.Carbohydrates,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Approved,
+		&i.SuggestedBy,
+	)
+	return i, err
+}
 
 const createIngredient = `-- name: CreateIngredient :one
 INSERT INTO ingredients (id, name, protein, fat, carbohydrates, created_at, updated_at)
@@ -22,7 +48,7 @@ VALUES (
     NOW(),
     NOW()
 )
-RETURNING id, name, protein, fat, carbohydrates, created_at, updated_at
+RETURNING id, name, protein, fat, carbohydrates, created_at, updated_at, approved, suggested_by
 `
 
 type CreateIngredientParams struct {
@@ -48,6 +74,55 @@ func (q *Queries) CreateIngredient(ctx context.Context, arg CreateIngredientPara
 		&i.Carbohydrates,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Approved,
+		&i.SuggestedBy,
+	)
+	return i, err
+}
+
+const createIngredientSuggestion = `-- name: CreateIngredientSuggestion :one
+INSERT INTO ingredients (id, name, protein, fat, carbohydrates, approved, suggested_by, created_at, updated_at)
+VALUES (
+    gen_random_uuid(),
+    $1, -- name
+    $2, -- protein
+    $3, -- fat
+    $4, -- carbohydrates
+    false,
+    $5, -- suggested_by
+    NOW(),
+    NOW()
+)
+RETURNING id, name, protein, fat, carbohydrates, created_at, updated_at, approved, suggested_by
+`
+
+type CreateIngredientSuggestionParams struct {
+	Name          string
+	Protein       float32
+	Fat           float32
+	Carbohydrates float32
+	SuggestedBy   uuid.NullUUID
+}
+
+func (q *Queries) CreateIngredientSuggestion(ctx context.Context, arg CreateIngredientSuggestionParams) (Ingredient, error) {
+	row := q.db.QueryRowContext(ctx, createIngredientSuggestion,
+		arg.Name,
+		arg.Protein,
+		arg.Fat,
+		arg.Carbohydrates,
+		arg.SuggestedBy,
+	)
+	var i Ingredient
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Protein,
+		&i.Fat,
+		&i.Carbohydrates,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Approved,
+		&i.SuggestedBy,
 	)
 	return i, err
 }
@@ -63,9 +138,9 @@ func (q *Queries) DeleteIngredient(ctx context.Context, id uuid.UUID) error {
 }
 
 const getIngredientById = `-- name: GetIngredientById :one
-SELECT id, name, protein, fat, carbohydrates, created_at, updated_at
+SELECT id, name, protein, fat, carbohydrates, created_at, updated_at, approved, suggested_by
 FROM ingredients
-WHERE id = $1
+WHERE id = $1 AND approved = true
 `
 
 func (q *Queries) GetIngredientById(ctx context.Context, id uuid.UUID) (Ingredient, error) {
@@ -79,12 +154,14 @@ func (q *Queries) GetIngredientById(ctx context.Context, id uuid.UUID) (Ingredie
 		&i.Carbohydrates,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Approved,
+		&i.SuggestedBy,
 	)
 	return i, err
 }
 
 const getIngredientByName = `-- name: GetIngredientByName :one
-SELECT id, name, protein, fat, carbohydrates, created_at, updated_at
+SELECT id, name, protein, fat, carbohydrates, created_at, updated_at, approved, suggested_by
 FROM ingredients
 WHERE name = $1
 `
@@ -100,14 +177,16 @@ func (q *Queries) GetIngredientByName(ctx context.Context, name string) (Ingredi
 		&i.Carbohydrates,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Approved,
+		&i.SuggestedBy,
 	)
 	return i, err
 }
 
 const listIngredients = `-- name: ListIngredients :many
-SELECT id, name, protein, fat, carbohydrates, created_at, updated_at
+SELECT id, name, protein, fat, carbohydrates, created_at, updated_at, approved, suggested_by
 FROM ingredients
-WHERE name ILIKE '%' || $3::text || '%'
+WHERE approved = true AND name ILIKE '%' || $3::text || '%'
 ORDER BY name ASC
 LIMIT $1 OFFSET $2
 `
@@ -135,6 +214,76 @@ func (q *Queries) ListIngredients(ctx context.Context, arg ListIngredientsParams
 			&i.Carbohydrates,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Approved,
+			&i.SuggestedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingIngredients = `-- name: ListPendingIngredients :many
+SELECT
+    i.id,
+    i.name,
+    i.protein,
+    i.fat,
+    i.carbohydrates,
+    i.created_at,
+    i.updated_at,
+    i.suggested_by,
+    u.username AS suggested_by_username
+FROM ingredients i
+LEFT JOIN users u ON u.id = i.suggested_by
+WHERE i.approved = false
+ORDER BY i.created_at DESC, i.id ASC
+LIMIT $1 OFFSET $2
+`
+
+type ListPendingIngredientsParams struct {
+	Limit  int32
+	Offset int32
+}
+
+type ListPendingIngredientsRow struct {
+	ID                  uuid.UUID
+	Name                string
+	Protein             float32
+	Fat                 float32
+	Carbohydrates       float32
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	SuggestedBy         uuid.NullUUID
+	SuggestedByUsername sql.NullString
+}
+
+func (q *Queries) ListPendingIngredients(ctx context.Context, arg ListPendingIngredientsParams) ([]ListPendingIngredientsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingIngredients, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingIngredientsRow
+	for rows.Next() {
+		var i ListPendingIngredientsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Protein,
+			&i.Fat,
+			&i.Carbohydrates,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SuggestedBy,
+			&i.SuggestedByUsername,
 		); err != nil {
 			return nil, err
 		}
@@ -153,7 +302,7 @@ const updateIngredient = `-- name: UpdateIngredient :one
 UPDATE ingredients
 SET name = $2, protein = $3, fat = $4, carbohydrates = $5, updated_at = NOW()
 WHERE id = $1
-RETURNING id, name, protein, fat, carbohydrates, created_at, updated_at
+RETURNING id, name, protein, fat, carbohydrates, created_at, updated_at, approved, suggested_by
 `
 
 type UpdateIngredientParams struct {
@@ -181,6 +330,8 @@ func (q *Queries) UpdateIngredient(ctx context.Context, arg UpdateIngredientPara
 		&i.Carbohydrates,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Approved,
+		&i.SuggestedBy,
 	)
 	return i, err
 }

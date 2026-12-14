@@ -78,6 +78,8 @@ type Ingredient struct {
 	Carbohydrates float32
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	Approved      bool
+	SuggestedBy   uuid.NullUUID
 }
 
 type Like struct {
