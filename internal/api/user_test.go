@@ -71,9 +71,9 @@ func TestUsers(t *testing.T) {
 				if got.ID != alice.ID || got.Username != alice.Username {
 					t.Fatalf("profile = %+v, want (%s, %q)", got, alice.ID, alice.Username)
 				}
-				if got.RecipesCount != 2 || got.FollowersCount != 0 || got.FollowingCount != 1 || got.FollowedByMe {
-					t.Fatalf("alice counts = (recipes=%d followers=%d following=%d followed_by_me=%v), want (2, 0, 1, false)",
-						got.RecipesCount, got.FollowersCount, got.FollowingCount, got.FollowedByMe)
+				if got.RecipesCount != 2 || got.LikesCount != 1 || got.FollowersCount != 0 || got.FollowingCount != 1 || got.FollowedByMe {
+					t.Fatalf("alice counts = (recipes=%d likes=%d followers=%d following=%d followed_by_me=%v), want (2, 1, 0, 1, false)",
+						got.RecipesCount, got.LikesCount, got.FollowersCount, got.FollowingCount, got.FollowedByMe)
 				}
 			},
 		},
@@ -86,9 +86,9 @@ func TestUsers(t *testing.T) {
 				if got.ID != bob.ID || got.Username != bob.Username {
 					t.Fatalf("profile = %+v, want (%s, %q)", got, bob.ID, bob.Username)
 				}
-				if got.RecipesCount != 1 || got.FollowersCount != 1 || got.FollowingCount != 0 || !got.FollowedByMe {
-					t.Fatalf("bob counts = (recipes=%d followers=%d following=%d followed_by_me=%v), want (1, 1, 0, true)",
-						got.RecipesCount, got.FollowersCount, got.FollowingCount, got.FollowedByMe)
+				if got.RecipesCount != 1 || got.LikesCount != 1 || got.FollowersCount != 1 || got.FollowingCount != 0 || !got.FollowedByMe {
+					t.Fatalf("bob counts = (recipes=%d likes=%d followers=%d following=%d followed_by_me=%v), want (1, 1, 1, 0, true)",
+						got.RecipesCount, got.LikesCount, got.FollowersCount, got.FollowingCount, got.FollowedByMe)
 				}
 			},
 		},

@@ -11,9 +11,15 @@ interface ProfileRecipeListProps {
   userId: string
   kind: 'recipes' | 'likes'
   isOwnProfile: boolean
+  onOwnLikeChange?: (delta: number) => void
 }
 
-export function ProfileRecipeList({ userId, kind, isOwnProfile }: ProfileRecipeListProps) {
+export function ProfileRecipeList({
+  userId,
+  kind,
+  isOwnProfile,
+  onOwnLikeChange,
+}: ProfileRecipeListProps) {
   const [items, setItems] = useState<RecipeSummary[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -106,7 +112,15 @@ export function ProfileRecipeList({ userId, kind, isOwnProfile }: ProfileRecipeL
     <div className="space-y-6">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
         {items.map((recipe) => (
-          <RecipeCard key={recipe.id} recipe={recipe} />
+          <RecipeCard
+            key={recipe.id}
+            recipe={recipe}
+            onLikeChange={
+              isOwnProfile && onOwnLikeChange
+                ? (_id, liked) => onOwnLikeChange(liked ? 1 : -1)
+                : undefined
+            }
+          />
         ))}
       </div>
 

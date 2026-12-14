@@ -125,6 +125,7 @@ SELECT
     u.avatar_url,
     u.created_at,
     (SELECT COUNT(*) FROM recipes r WHERE r.user_id = u.id)::bigint AS recipes_count,
+    (SELECT COUNT(*) FROM likes l WHERE l.user_id = u.id)::bigint AS likes_count,
     (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id)::bigint AS followers_count,
     (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id)::bigint AS following_count,
     EXISTS (
@@ -146,6 +147,7 @@ type GetUserPublicProfileByIdRow struct {
 	AvatarUrl      sql.NullString
 	CreatedAt      time.Time
 	RecipesCount   int64
+	LikesCount     int64
 	FollowersCount int64
 	FollowingCount int64
 	FollowedByMe   bool
@@ -160,6 +162,7 @@ func (q *Queries) GetUserPublicProfileById(ctx context.Context, arg GetUserPubli
 		&i.AvatarUrl,
 		&i.CreatedAt,
 		&i.RecipesCount,
+		&i.LikesCount,
 		&i.FollowersCount,
 		&i.FollowingCount,
 		&i.FollowedByMe,

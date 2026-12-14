@@ -118,9 +118,16 @@ export function ProfilePage() {
     )
   }
 
+  function handleOwnLikesDelta(delta: number) {
+    if (!isOwnProfile) return
+    setProfile((cur) =>
+      cur ? { ...cur, likes_count: Math.max(0, cur.likes_count + delta) } : null,
+    )
+  }
+
   const tabs: { id: ProfileTab; label: string; count?: number }[] = [
     { id: 'recipes', label: 'Recipes', count: profile.recipes_count },
-    { id: 'likes', label: 'Liked' },
+    { id: 'likes', label: 'Liked', count: profile.likes_count },
     { id: 'followers', label: 'Followers', count: profile.followers_count },
     { id: 'following', label: 'Following', count: profile.following_count },
   ]
@@ -215,6 +222,7 @@ export function ProfilePage() {
           userId={profile.id}
           kind={tab}
           isOwnProfile={isOwnProfile}
+          onOwnLikeChange={handleOwnLikesDelta}
         />
       ) : (
         <ProfileFollowList

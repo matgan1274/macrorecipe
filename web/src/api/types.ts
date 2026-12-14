@@ -39,6 +39,7 @@ export interface UserPublicProfile {
   username: string
   avatar_url: string | null
   recipes_count: number
+  likes_count: number
   followers_count: number
   following_count: number
   followed_by_me: boolean

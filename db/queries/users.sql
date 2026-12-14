@@ -28,6 +28,7 @@ SELECT
     u.avatar_url,
     u.created_at,
     (SELECT COUNT(*) FROM recipes r WHERE r.user_id = u.id)::bigint AS recipes_count,
+    (SELECT COUNT(*) FROM likes l WHERE l.user_id = u.id)::bigint AS likes_count,
     (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id)::bigint AS followers_count,
     (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id)::bigint AS following_count,
     EXISTS (

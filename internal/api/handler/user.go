@@ -39,6 +39,7 @@ type UserPublicProfile struct {
 	Username       string    `json:"username"`
 	AvatarURL      *string   `json:"avatar_url"`
 	RecipesCount   int64     `json:"recipes_count"`
+	LikesCount     int64     `json:"likes_count"`
 	FollowersCount int64     `json:"followers_count"`
 	FollowingCount int64     `json:"following_count"`
 	FollowedByMe   bool      `json:"followed_by_me"`
@@ -588,6 +589,7 @@ func toUserPublicProfile(p database.GetUserPublicProfileByIdRow) UserPublicProfi
 		Username:       p.Username,
 		AvatarURL:      nullStringPtr(p.AvatarUrl),
 		RecipesCount:   p.RecipesCount,
+		LikesCount:     p.LikesCount,
 		FollowersCount: p.FollowersCount,
 		FollowingCount: p.FollowingCount,
 		FollowedByMe:   p.FollowedByMe,
