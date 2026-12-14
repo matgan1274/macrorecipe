@@ -177,3 +177,145 @@ func assertIngredient(wantID uuid.UUID, wantName string, wantProtein, wantFat, w
 		}
 	}
 }
+
+func TestIngredientSuggestions(t *testing.T) {
+	requireTestDB(t)
+
+	alice := testSeed.Users[0]
+	aliceToken := mustToken(t, alice)
+	adminToken := mustToken(t, testSeed.Admin)
+	aliceRecipe := testSeed.Recipes[0]
+	chicken := testSeed.Ingredients["Chicken Breast"]
+
+	req := handler.IngredientRequest{
+		Name:          "Edamame",
+		Protein:       11.9,
+		Fat:           5.2,
+		Carbohydrates: 8.9,
+	}
+
+	t.Run("suggest, hidden until approved, then approved and usable", func(t *testing.T) {
+		router := newTestRouter(t)
+
+		// User submits suggestion
+		rec := doJSON(t, router, http.MethodPost, "/api/ingredients/suggestions", aliceToken, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("suggest status = %d, want 201; body = %s", rec.Code, rec.Body.String())
+		}
+		suggested := decodeJSON[handler.Ingredient](t, rec)
+		if suggested.Name != req.Name || suggested.Protein != req.Protein {
+			t.Fatalf("suggested = %+v, want %+v", suggested, req)
+		}
+
+		// Hidden from public get, public list, and recipe attachment
+		if rec := doJSON(t, router, http.MethodGet, "/api/ingredients/"+suggested.ID.String(), aliceToken, nil); rec.Code != http.StatusNotFound {
+			t.Fatalf("get unapproved status = %d, want 404", rec.Code)
+		}
+		listRec := doJSON(t, router, http.MethodGet, "/api/ingredients?query=Edamame", aliceToken, nil)
+		if listRec.Code != http.StatusOK {
+			t.Fatalf("list status = %d, want 200", listRec.Code)
+		}
+		if page := decodeJSON[handler.Page[handler.Ingredient]](t, listRec); len(page.Items) != 0 {
+			t.Fatalf("unapproved ingredient leaked into public list: %+v", page.Items)
+		}
+		attachRec := doJSON(t, router, http.MethodPost, "/api/recipes/"+aliceRecipe.ID.String()+"/ingredients", aliceToken,
+			handler.RecipeIngredientCreateRequest{IngredientID: suggested.ID, Amount: 100})
+		if attachRec.Code != http.StatusNotFound {
+			t.Fatalf("attach unapproved status = %d, want 404; body = %s", attachRec.Code, attachRec.Body.String())
+		}
+
+		// Regular user forbidden from admin pending/approve endpoints
+		if rec := doJSON(t, router, http.MethodGet, "/api/admin/ingredients/pending", aliceToken, nil); rec.Code != http.StatusForbidden {
+			t.Fatalf("user pending status = %d, want 403", rec.Code)
+		}
+		if rec := doJSON(t, router, http.MethodPatch, "/api/admin/ingredients/"+suggested.ID.String()+"/approve", aliceToken, nil); rec.Code != http.StatusForbidden {
+			t.Fatalf("user approve status = %d, want 403", rec.Code)
+		}
+
+		// Admin sees suggestion in pending list with suggester metadata
+		pendingRec := doJSON(t, router, http.MethodGet, "/api/admin/ingredients/pending", adminToken, nil)
+		if pendingRec.Code != http.StatusOK {
+			t.Fatalf("admin pending status = %d, want 200; body = %s", pendingRec.Code, pendingRec.Body.String())
+		}
+		pending := decodeJSON[handler.Page[handler.PendingIngredient]](t, pendingRec)
+		if len(pending.Items) != 1 || pending.Items[0].ID != suggested.ID {
+			t.Fatalf("pending items = %+v, want [%s]", pending.Items, suggested.ID)
+		}
+		if pending.Items[0].SuggestedBy == nil || *pending.Items[0].SuggestedBy != alice.ID ||
+			pending.Items[0].SuggestedByUsername == nil || *pending.Items[0].SuggestedByUsername != alice.Username {
+			t.Fatalf("suggester = (%v, %v), want (%s, %q)", pending.Items[0].SuggestedBy, pending.Items[0].SuggestedByUsername, alice.ID, alice.Username)
+		}
+
+		// Admin edits before approving, then approves
+		edited := handler.IngredientRequest{Name: "Shelled Edamame", Protein: 12.0, Fat: 5.0, Carbohydrates: 9.0}
+		if rec := doJSON(t, router, http.MethodPut, "/api/admin/ingredients/"+suggested.ID.String(), adminToken, edited); rec.Code != http.StatusOK {
+			t.Fatalf("admin edit pending status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		}
+		approveRec := doJSON(t, router, http.MethodPatch, "/api/admin/ingredients/"+suggested.ID.String()+"/approve", adminToken, nil)
+		if approveRec.Code != http.StatusOK {
+			t.Fatalf("admin approve status = %d, want 200; body = %s", approveRec.Code, approveRec.Body.String())
+		}
+		approved := decodeJSON[handler.Ingredient](t, approveRec)
+		if approved.Name != edited.Name || approved.Protein != edited.Protein {
+			t.Fatalf("approved = %+v, want %+v", approved, edited)
+		}
+
+		// Approving again returns 404
+		if rec := doJSON(t, router, http.MethodPatch, "/api/admin/ingredients/"+suggested.ID.String()+"/approve", adminToken, nil); rec.Code != http.StatusNotFound {
+			t.Fatalf("re-approve status = %d, want 404", rec.Code)
+		}
+
+		// Now visible publicly and attachable to recipe, and gone from pending
+		if rec := doJSON(t, router, http.MethodGet, "/api/ingredients/"+suggested.ID.String(), aliceToken, nil); rec.Code != http.StatusOK {
+			t.Fatalf("get approved status = %d, want 200", rec.Code)
+		}
+		if rec := doJSON(t, router, http.MethodPost, "/api/recipes/"+aliceRecipe.ID.String()+"/ingredients", aliceToken,
+			handler.RecipeIngredientCreateRequest{IngredientID: suggested.ID, Amount: 100}); rec.Code != http.StatusCreated {
+			t.Fatalf("attach approved status = %d, want 201; body = %s", rec.Code, rec.Body.String())
+		}
+		pendingAfter := decodeJSON[handler.Page[handler.PendingIngredient]](t, doJSON(t, router, http.MethodGet, "/api/admin/ingredients/pending", adminToken, nil))
+		if len(pendingAfter.Items) != 0 {
+			t.Fatalf("pending after approve = %+v, want empty", pendingAfter.Items)
+		}
+	})
+
+	t.Run("reject pending via delete", func(t *testing.T) {
+		router := newTestRouter(t)
+
+		rec := doJSON(t, router, http.MethodPost, "/api/ingredients/suggestions", aliceToken, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("suggest status = %d, want 201", rec.Code)
+		}
+		suggested := decodeJSON[handler.Ingredient](t, rec)
+
+		if delRec := doJSON(t, router, http.MethodDelete, "/api/admin/ingredients/"+suggested.ID.String(), adminToken, nil); delRec.Code != http.StatusNoContent {
+			t.Fatalf("reject status = %d, want 204", delRec.Code)
+		}
+		pending := decodeJSON[handler.Page[handler.PendingIngredient]](t, doJSON(t, router, http.MethodGet, "/api/admin/ingredients/pending", adminToken, nil))
+		if len(pending.Items) != 0 {
+			t.Fatalf("pending after reject = %+v, want empty", pending.Items)
+		}
+	})
+
+	t.Run("duplicate name conflict", func(t *testing.T) {
+		router := newTestRouter(t)
+
+		rec := doJSON(t, router, http.MethodPost, "/api/ingredients/suggestions", aliceToken,
+			handler.IngredientRequest{Name: chicken.Name, Protein: 30, Fat: 3, Carbohydrates: 0})
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("duplicate status = %d, want 409; body = %s", rec.Code, rec.Body.String())
+		}
+		assertErrorJSON(t, rec)
+	})
+
+	t.Run("macros sum over 100 rejected", func(t *testing.T) {
+		router := newTestRouter(t)
+
+		rec := doJSON(t, router, http.MethodPost, "/api/ingredients/suggestions", aliceToken,
+			handler.IngredientRequest{Name: "Impossible Food", Protein: 60, Fat: 30, Carbohydrates: 20})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid macros status = %d, want 400; body = %s", rec.Code, rec.Body.String())
+		}
+		assertErrorJSON(t, rec)
+	})
+}

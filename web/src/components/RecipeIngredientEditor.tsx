@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Plus, Search, Trash2 } from 'lucide-react'
 import { searchIngredients } from '../api/recipes'
 import type { Ingredient, Macros } from '../api/types'
+import { IngredientFormModal } from './IngredientFormModal'
 import { MacroBadges } from './MacroBadges'
 
 export interface DraftIngredient {
@@ -73,6 +74,8 @@ export function RecipeIngredientEditor({
   const [options, setOptions] = useState<Ingredient[]>([])
   const [menuOpen, setMenuOpen] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [suggestOpen, setSuggestOpen] = useState(false)
+  const [suggestNotice, setSuggestNotice] = useState<string | null>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -143,12 +146,32 @@ export function RecipeIngredientEditor({
   return (
     <section className="card bg-base-100 border border-base-300 shadow-sm">
       <div className="card-body gap-4">
-        <div>
-          <h2 className="card-title text-lg">Ingredients</h2>
-          <p className="text-xs text-base-content/60">
-            Search ingredients and specify amounts in grams to calculate macros live.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="card-title text-lg">Ingredients</h2>
+            <p className="text-xs text-base-content/60">
+              Search ingredients and specify amounts in grams to calculate macros live.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuOpen(false)
+              setSuggestNotice(null)
+              setSuggestOpen(true)
+            }}
+            className="btn btn-ghost btn-xs text-primary"
+          >
+            <Plus className="size-3.5" />
+            Suggest ingredient
+          </button>
         </div>
+
+        {suggestNotice && (
+          <div role="status" className="alert alert-success alert-soft text-sm py-2">
+            <span>{suggestNotice}</span>
+          </div>
+        )}
 
         <div className="relative" ref={pickerRef}>
           <label className="input w-full">
@@ -173,7 +196,21 @@ export function RecipeIngredientEditor({
                   <span className="loading loading-spinner loading-sm" />
                 </div>
               ) : available.length === 0 ? (
-                <p className="p-3 text-sm text-base-content/60">No matching ingredients.</p>
+                <div className="p-3 flex flex-wrap items-center justify-between gap-2 text-sm text-base-content/60">
+                  <span>No matching ingredients.</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setSuggestNotice(null)
+                      setSuggestOpen(true)
+                    }}
+                    className="btn btn-primary btn-xs"
+                  >
+                    <Plus className="size-3.5" />
+                    {query.trim() ? `Suggest "${query.trim()}"` : 'Suggest ingredient'}
+                  </button>
+                </div>
               ) : (
                 <ul className="menu menu-sm p-1">
                   {available.map((ing) => (
@@ -273,6 +310,23 @@ export function RecipeIngredientEditor({
           </div>
         </div>
       </div>
+
+      {suggestOpen && (
+        <IngredientFormModal
+          key={query.trim()}
+          ingredient={null}
+          mode="suggest"
+          initialName={query.trim()}
+          onSaved={(saved) => {
+            setSuggestOpen(false)
+            setQuery('')
+            setSuggestNotice(
+              `Suggestion "${saved.name}" submitted. It will be available once approved by an admin.`,
+            )
+          }}
+          onCancel={() => setSuggestOpen(false)}
+        />
+      )}
     </section>
   )
 }

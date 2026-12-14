@@ -61,6 +61,11 @@ export interface Ingredient {
   updated_at: string
 }
 
+export interface PendingIngredient extends Ingredient {
+  suggested_by: string | null
+  suggested_by_username: string | null
+}
+
 export interface Recipe {
   id: string
   user_id: string

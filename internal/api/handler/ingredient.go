@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kaszta1274/macrorecipe/internal/api/request"
 	"github.com/kaszta1274/macrorecipe/internal/api/response"
+	"github.com/kaszta1274/macrorecipe/internal/auth"
 	"github.com/kaszta1274/macrorecipe/internal/database"
 	"github.com/lib/pq"
 	"github.com/lib/pq/pqerror"
@@ -23,6 +24,12 @@ type Ingredient struct {
 	Carbohydrates float32   `json:"carbohydrates"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type PendingIngredient struct {
+	Ingredient
+	SuggestedBy         *uuid.UUID `json:"suggested_by"`
+	SuggestedByUsername *string    `json:"suggested_by_username"`
 }
 
 type IngredientRequest struct {
@@ -76,6 +83,83 @@ func (h *IngredientHandler) CreateIngredient(w http.ResponseWriter, r *http.Requ
 		http.StatusCreated,
 		toIngredient(ingredient),
 	)
+}
+
+func (h *IngredientHandler) CreateIngredientSuggestion(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		response.RespondWithError(w, r, http.StatusUnauthorized, "could not get user id", nil)
+		return
+	}
+
+	params := IngredientRequest{}
+	if err := request.DecodeJSON(w, r, &params); err != nil {
+		response.RespondWithError(w, r, http.StatusBadRequest, err.Error(), err)
+		return
+	}
+	if params.Protein+params.Fat+params.Carbohydrates > 100.0 {
+		response.RespondWithError(w, r, http.StatusBadRequest, "sum of macronutrients cannot exceed 100g per 100g", nil)
+		return
+	}
+
+	ingredient, err := h.DB.CreateIngredientSuggestion(r.Context(), database.CreateIngredientSuggestionParams{
+		Name:          params.Name,
+		Protein:       params.Protein,
+		Fat:           params.Fat,
+		Carbohydrates: params.Carbohydrates,
+		SuggestedBy:   uuid.NullUUID{UUID: userID, Valid: true},
+	})
+	if pqErr := pq.As(err, pqerror.UniqueViolation); pqErr != nil {
+		response.RespondWithError(w, r, http.StatusConflict, "ingredient with this name already exists or is pending review", nil)
+		return
+	}
+	if err != nil {
+		response.RespondWithError(w, r, http.StatusInternalServerError, "could not create ingredient suggestion", err)
+		return
+	}
+
+	response.RespondWithJSON(w, http.StatusCreated, toIngredient(ingredient))
+}
+
+func (h *IngredientHandler) ListPendingIngredients(w http.ResponseWriter, r *http.Request) {
+	p := request.ParsePagination(r)
+
+	rows, err := h.DB.ListPendingIngredients(r.Context(), database.ListPendingIngredientsParams{
+		Limit:  int32(p.Limit + 1),
+		Offset: int32(p.Offset),
+	})
+	if err != nil {
+		response.RespondWithError(w, r, http.StatusInternalServerError, "could not list pending ingredients", err)
+		return
+	}
+
+	response.RespondWithJSON(w, http.StatusOK, newPage(rows, p, toPendingIngredient))
+}
+
+func (h *IngredientHandler) ApproveIngredient(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		response.RespondWithError(w, r, http.StatusBadRequest, "invalid request", nil)
+		return
+	}
+
+	ingredientID, err := uuid.Parse(id)
+	if err != nil {
+		response.RespondWithError(w, r, http.StatusBadRequest, "invalid ingredient id format", err)
+		return
+	}
+
+	ingredient, err := h.DB.ApproveIngredient(r.Context(), ingredientID)
+	if errors.Is(err, sql.ErrNoRows) {
+		response.RespondWithError(w, r, http.StatusNotFound, "pending ingredient not found", nil)
+		return
+	}
+	if err != nil {
+		response.RespondWithError(w, r, http.StatusInternalServerError, "could not approve ingredient", err)
+		return
+	}
+
+	response.RespondWithJSON(w, http.StatusOK, toIngredient(ingredient))
 }
 
 func (h *IngredientHandler) GetIngredientById(w http.ResponseWriter, r *http.Request) {
@@ -202,5 +286,26 @@ func toIngredient(ingredient database.Ingredient) Ingredient {
 		Carbohydrates: ingredient.Carbohydrates,
 		CreatedAt:     ingredient.CreatedAt,
 		UpdatedAt:     ingredient.UpdatedAt,
+	}
+}
+
+func toPendingIngredient(row database.ListPendingIngredientsRow) PendingIngredient {
+	var suggestedBy *uuid.UUID
+	if row.SuggestedBy.Valid {
+		id := row.SuggestedBy.UUID
+		suggestedBy = &id
+	}
+	return PendingIngredient{
+		Ingredient: Ingredient{
+			ID:            row.ID,
+			Name:          row.Name,
+			Protein:       row.Protein,
+			Fat:           row.Fat,
+			Carbohydrates: row.Carbohydrates,
+			CreatedAt:     row.CreatedAt,
+			UpdatedAt:     row.UpdatedAt,
+		},
+		SuggestedBy:         suggestedBy,
+		SuggestedByUsername: nullStringPtr(row.SuggestedByUsername),
 	}
 }

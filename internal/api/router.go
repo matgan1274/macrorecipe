@@ -84,6 +84,7 @@ func (cfg *ApiConfig) Router() http.Handler {
 			r.Use(sensitiveLimiter)
 			r.Patch("/users/password", userHandler.UpdatePassword)
 			r.Delete("/users", userHandler.DeleteUser)
+			r.Post("/ingredients/suggestions", ingredientHandler.CreateIngredientSuggestion)
 		})
 
 		r.Group(func(r chi.Router) {
@@ -139,6 +140,8 @@ func (cfg *ApiConfig) Router() http.Handler {
 		r.Use(apiLimiter)
 
 		r.Post("/ingredients", ingredientHandler.CreateIngredient)
+		r.Get("/ingredients/pending", ingredientHandler.ListPendingIngredients)
+		r.Patch("/ingredients/{id}/approve", ingredientHandler.ApproveIngredient)
 		r.Put("/ingredients/{id}", ingredientHandler.UpdateIngredient)
 		r.Delete("/ingredients/{id}", ingredientHandler.DeleteIngredient)
 	})

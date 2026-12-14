@@ -1,7 +1,9 @@
 import { useState, type SubmitEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { ApiError } from '../api/client'
 import {
   createIngredient,
+  suggestIngredient,
   updateIngredient,
   type IngredientPayload,
 } from '../api/ingredients'
@@ -9,6 +11,8 @@ import type { Ingredient } from '../api/types'
 
 interface IngredientFormModalProps {
   ingredient: Ingredient | null
+  mode?: 'create' | 'edit' | 'suggest'
+  initialName?: string
   onSaved: (saved: Ingredient) => void
   onCancel: () => void
 }
@@ -19,12 +23,16 @@ function formatMacroInput(n: number): string {
 
 export function IngredientFormModal({
   ingredient,
+  mode,
+  initialName = '',
   onSaved,
   onCancel,
 }: IngredientFormModalProps) {
-  const isEdit = ingredient !== null
+  const resolvedMode = mode ?? (ingredient !== null ? 'edit' : 'create')
+  const isEdit = resolvedMode === 'edit' && ingredient !== null
+  const isSuggest = resolvedMode === 'suggest'
 
-  const [name, setName] = useState(ingredient?.name ?? '')
+  const [name, setName] = useState(ingredient?.name ?? initialName)
   const [protein, setProtein] = useState(ingredient ? formatMacroInput(ingredient.protein) : '0')
   const [fat, setFat] = useState(ingredient ? formatMacroInput(ingredient.fat) : '0')
   const [carbohydrates, setCarbohydrates] = useState(
@@ -44,6 +52,7 @@ export function IngredientFormModal({
 
   async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
+    e.stopPropagation()
     setError(null)
 
     const parsed: IngredientPayload = {
@@ -67,28 +76,52 @@ export function IngredientFormModal({
         return
       }
     }
+    if (parsed.protein + parsed.fat + parsed.carbohydrates > 100) {
+      setError('Sum of macronutrients cannot exceed 100g per 100g.')
+      return
+    }
 
     setSaving(true)
     try {
       const saved = isEdit
         ? await updateIngredient(ingredient.id, parsed)
-        : await createIngredient(parsed)
+        : isSuggest
+          ? await suggestIngredient(parsed)
+          : await createIngredient(parsed)
       onSaved(saved)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not save ingredient.')
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : isSuggest
+            ? 'Could not submit suggestion.'
+            : 'Could not save ingredient.',
+      )
     } finally {
       setSaving(false)
     }
   }
 
-  return (
+  const title = isEdit ? 'Edit Ingredient' : isSuggest ? 'Suggest Ingredient' : 'Add Ingredient'
+  const submitLabel = saving
+    ? isSuggest
+      ? 'Submitting...'
+      : 'Saving...'
+    : isEdit
+      ? 'Save changes'
+      : isSuggest
+        ? 'Submit suggestion'
+        : 'Add ingredient'
+
+  // Portal avoids nested <form> when opened from inside RecipeFormPage.
+  return createPortal(
     <dialog className="modal modal-open" open>
       <div className="modal-box">
-        <h3 className="font-bold text-lg">
-          {isEdit ? 'Edit Ingredient' : 'Add Ingredient'}
-        </h3>
+        <h3 className="font-bold text-lg">{title}</h3>
         <p className="text-xs text-base-content/60 mt-1">
-          Enter macronutrients per 100g. Estimated energy:{' '}
+          Enter macronutrients per 100g.{' '}
+          {isSuggest && 'An admin will review your suggestion before it becomes available. '}
+          Estimated energy:{' '}
           <span className="font-semibold text-base-content">{previewKcal} kcal</span> / 100g.
         </p>
 
@@ -175,7 +208,7 @@ export function IngredientFormModal({
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
               {saving && <span className="loading loading-spinner loading-xs" />}
-              {saving ? 'Saving...' : isEdit ? 'Save changes' : 'Add ingredient'}
+              {submitLabel}
             </button>
           </div>
         </form>
@@ -185,6 +218,7 @@ export function IngredientFormModal({
           close
         </button>
       </form>
-    </dialog>
+    </dialog>,
+    document.body,
   )
 }
